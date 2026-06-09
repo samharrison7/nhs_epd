@@ -1,0 +1,13 @@
+[project]
+authors = ["Sam Harrison <samharrison.xg@gmail.com>"]
+channels = ["conda-forge"]
+description = "Add a short description here"
+name = "nhs_epd"
+platforms = ["linux-64"]
+version = "0.1.0"
+
+[tasks]
+
+[dependencies]
+python = ">=3.14.5,<3.15"
+polars = ">=1.41.2,<2"

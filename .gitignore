@@ -1,0 +1,12 @@
+
+# pixi environments
+.pixi
+*.egg-info
+
+# data files (not tracked - regenerate from source)
+*.csv
+download.log
+
+# python
+__pycache__/
+*.pyc
