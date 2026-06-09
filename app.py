@@ -36,6 +36,7 @@ import urllib.request
 # ---------------------------------------------------------------------------
 CHEMICAL_SUBSTANCE = "Ibuprofen"   # exact substance name to keep
 START_YEAR_MONTH = "202011"        # earliest month to include (YYYYMM)
+END_YEAR_MONTH = ""                # latest month to include (YYYYMM); "" = no upper bound
 OUTPUT_CSV = "ibuprofen_epd_2020_onwards.csv"
 
 API_ROOT = "https://opendata.nhsbsa.net/api/3/action"
@@ -83,14 +84,15 @@ def api_get(action, params):
 
 
 def list_month_resources():
-    """Return EPD_SNOMED_YYYYMM resource names >= START_YEAR_MONTH, sorted oldest first."""
+    """Return EPD_SNOMED_YYYYMM resource names within the configured range, oldest first."""
     result = api_get("package_show", {"id": "english-prescribing-dataset-epd-with-snomed-code"})
     months = []
     for resource in result["resources"]:
         name = resource["name"]
         if name.startswith("EPD_SNOMED_"):
             yyyymm = name.split("_")[-1]
-            if yyyymm.isdigit() and len(yyyymm) == 6 and yyyymm >= START_YEAR_MONTH:
+            if yyyymm.isdigit() and len(yyyymm) == 6 and yyyymm >= START_YEAR_MONTH \
+                    and (not END_YEAR_MONTH or yyyymm <= END_YEAR_MONTH):
                 months.append(name)
     return sorted(months)
 

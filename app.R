@@ -41,6 +41,7 @@ if (!requireNamespace("jsonlite", quietly = TRUE)) {
 # ------------------------------------------------------------------------------
 CHEMICAL_SUBSTANCE <- "Ibuprofen"   # exact substance name to keep
 START_YEAR_MONTH   <- "202011"      # earliest month to include (YYYYMM)
+END_YEAR_MONTH     <- ""            # latest month to include (YYYYMM); "" = no upper bound
 OUTPUT_CSV         <- "ibuprofen_epd_2020_onwards.csv"
 
 API_ROOT       <- "https://opendata.nhsbsa.net/api/3/action"
@@ -104,16 +105,16 @@ api_get <- function(action, params) {
   stop(sprintf("giving up after %d retries: %s", MAX_RETRIES, last_err))
 }
 
-# Return EPD_SNOMED_YYYYMM resource names >= START_YEAR_MONTH, sorted oldest first.
+# Return EPD_SNOMED_YYYYMM resource names within the configured range, oldest first.
 list_month_resources <- function() {
   result <- api_get("package_show",
                     list(id = "english-prescribing-dataset-epd-with-snomed-code"))
   names_vec <- result$resources$name
-  keep <- grepl("^EPD_SNOMED_[0-9]{6}$", names_vec)
-  months <- names_vec[keep]
+  months <- names_vec[grepl("^EPD_SNOMED_[0-9]{6}$", names_vec)]
   yyyymm <- sub("^EPD_SNOMED_", "", months)
-  months <- months[yyyymm >= START_YEAR_MONTH]
-  sort(months)
+  keep <- yyyymm >= START_YEAR_MONTH
+  if (nzchar(END_YEAR_MONTH)) keep <- keep & yyyymm <= END_YEAR_MONTH
+  sort(months[keep])
 }
 
 # Return the column ids for a resource.
