@@ -1,13 +1,19 @@
-"""Download NHS English Prescribing Dataset (EPD, with SNOMED code) records for a
-given chemical substance across every available month from 2020 onwards, and merge
-them into a single CSV file.
+"""Download NHS English Prescribing Dataset (EPD) records for a given chemical
+substance across a range of months, and merge them into a single CSV file.
 
-Data source:
-  https://opendata.nhsbsa.net/dataset/english-prescribing-dataset-epd-with-snomed-code
+Data sources:
+  * SNOMED-coded EPD (2020-11 onwards), preferred where available:
+      https://opendata.nhsbsa.net/dataset/english-prescribing-dataset-epd-with-snomed-code
+  * Plain EPD (2014-01 onwards), used as a fallback for months the SNOMED dataset
+    does not cover (i.e. before 2020-11):
+      https://opendata.nhsbsa.net/dataset/english-prescribing-data-epd
 
 Notes on the API (discovered by probing it):
-  * Monthly data live in separate resources named EPD_SNOMED_YYYYMM. This SNOMED
-    dataset starts in 2020-11, so "2020 onwards" means 2020-11 to present.
+  * Monthly data live in separate resources named EPD_SNOMED_YYYYMM (SNOMED dataset,
+    from 2020-11) or EPD_YYYYMM (plain dataset, from 2014-01). For each month within
+    the requested range we use the SNOMED resource if it exists, else the plain one.
+    The plain dataset is identical to the older SNOMED schema but without SNOMED_CODE
+    (left blank in the output).
   * The datastore_search_sql endpoint and the `filters` parameter both fail on these
     very large tables, so we use the full-text `q` search instead.
   * `q={"FIELD": "value"}` does a *word* match, not an exact match, so we post-filter
@@ -35,11 +41,15 @@ import urllib.request
 # Configuration
 # ---------------------------------------------------------------------------
 CHEMICAL_SUBSTANCE = "Ibuprofen"   # exact substance name to keep
-START_YEAR_MONTH = "202011"        # earliest month to include (YYYYMM)
-END_YEAR_MONTH = ""                # latest month to include (YYYYMM); "" = no upper bound
-OUTPUT_CSV = "ibuprofen_epd_2020_onwards.csv"
+START_YEAR_MONTH = "201401"        # earliest month to include (YYYYMM)
+END_YEAR_MONTH = "201402"                # latest month to include (YYYYMM); "" = no upper bound
+OUTPUT_CSV = f"{CHEMICAL_SUBSTANCE}_epd_{START_YEAR_MONTH}_to_{'present' if END_YEAR_MONTH=='' else END_YEAR_MONTH}.csv"
 
 API_ROOT = "https://opendata.nhsbsa.net/api/3/action"
+# Datasets to draw months from. The SNOMED-coded dataset is preferred; the plain
+# EPD dataset fills in months it does not cover (before 2020-11).
+SNOMED_PACKAGE = "english-prescribing-dataset-epd-with-snomed-code"
+EPD_PACKAGE = "english-prescribing-data-epd"
 PAGE_SIZE = 32000                  # max rows the API returns per request
 REQUEST_TIMEOUT = 120              # seconds
 MAX_RETRIES = 5
@@ -83,18 +93,32 @@ def api_get(action, params):
     raise RuntimeError("giving up after {} retries: {}".format(MAX_RETRIES, last_err))
 
 
-def list_month_resources():
-    """Return EPD_SNOMED_YYYYMM resource names within the configured range, oldest first."""
-    result = api_get("package_show", {"id": "english-prescribing-dataset-epd-with-snomed-code"})
-    months = []
+def _package_month_resources(package_id, prefix):
+    """Return {YYYYMM: resource_name} for monthly resources in a package."""
+    result = api_get("package_show", {"id": package_id})
+    months = {}
     for resource in result["resources"]:
         name = resource["name"]
-        if name.startswith("EPD_SNOMED_"):
-            yyyymm = name.split("_")[-1]
-            if yyyymm.isdigit() and len(yyyymm) == 6 and yyyymm >= START_YEAR_MONTH \
-                    and (not END_YEAR_MONTH or yyyymm <= END_YEAR_MONTH):
-                months.append(name)
-    return sorted(months)
+        if name.startswith(prefix):
+            yyyymm = name[len(prefix):]
+            if yyyymm.isdigit() and len(yyyymm) == 6:
+                months[yyyymm] = name
+    return months
+
+
+def list_month_resources():
+    """Resource names within the configured range, oldest first.
+
+    The SNOMED-coded dataset is preferred; the plain EPD dataset fills in months it
+    does not cover (before 2020-11). Where a month exists in both, SNOMED wins.
+    """
+    by_month = _package_month_resources(EPD_PACKAGE, "EPD_")
+    by_month.update(_package_month_resources(SNOMED_PACKAGE, "EPD_SNOMED_"))
+    selected = [
+        (yyyymm, name) for yyyymm, name in by_month.items()
+        if yyyymm >= START_YEAR_MONTH and (not END_YEAR_MONTH or yyyymm <= END_YEAR_MONTH)
+    ]
+    return [name for _, name in sorted(selected)]
 
 
 def resource_fields(resource_name):

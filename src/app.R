@@ -1,15 +1,21 @@
 #!/usr/bin/env Rscript
 
-# Download NHS English Prescribing Dataset (EPD, with SNOMED code) records for a
-# given chemical substance across every available month from 2020 onwards, and
-# merge them into a single CSV file.
+# Download NHS English Prescribing Dataset (EPD) records for a given chemical
+# substance across a range of months, and merge them into a single CSV file.
 #
-# Data source:
-#   https://opendata.nhsbsa.net/dataset/english-prescribing-dataset-epd-with-snomed-code
+# Data sources:
+#   * SNOMED-coded EPD (2020-11 onwards), preferred where available:
+#       https://opendata.nhsbsa.net/dataset/english-prescribing-dataset-epd-with-snomed-code
+#   * Plain EPD (2014-01 onwards), used as a fallback for months the SNOMED dataset
+#     does not cover (i.e. before 2020-11):
+#       https://opendata.nhsbsa.net/dataset/english-prescribing-data-epd
 #
 # Notes on the API (discovered by probing it):
-#   * Monthly data live in separate resources named EPD_SNOMED_YYYYMM. This SNOMED
-#     dataset starts in 2020-11, so "2020 onwards" means 2020-11 to present.
+#   * Monthly data live in separate resources named EPD_SNOMED_YYYYMM (SNOMED
+#     dataset, from 2020-11) or EPD_YYYYMM (plain dataset, from 2014-01). For each
+#     month in the requested range we use the SNOMED resource if it exists, else the
+#     plain one. The plain dataset matches the older SNOMED schema but without
+#     SNOMED_CODE (left blank in the output).
 #   * The datastore_search_sql endpoint and the `filters` parameter both fail on
 #     these very large tables, so we use the full-text `q` search instead.
 #   * q={"FIELD": "value"} does a *word* match, not an exact match, so we post-filter
@@ -45,6 +51,10 @@ END_YEAR_MONTH     <- ""            # latest month to include (YYYYMM); "" = no 
 OUTPUT_CSV         <- "ibuprofen_epd_2020_onwards.csv"
 
 API_ROOT       <- "https://opendata.nhsbsa.net/api/3/action"
+# Datasets to draw months from. The SNOMED-coded dataset is preferred; the plain
+# EPD dataset fills in months it does not cover (before 2020-11).
+SNOMED_PACKAGE <- "english-prescribing-dataset-epd-with-snomed-code"
+EPD_PACKAGE    <- "english-prescribing-data-epd"
 PAGE_SIZE      <- 32000L             # max rows the API returns per request
 REQUEST_TIMEOUT <- 120               # seconds
 MAX_RETRIES    <- 5L
@@ -105,16 +115,26 @@ api_get <- function(action, params) {
   stop(sprintf("giving up after %d retries: %s", MAX_RETRIES, last_err))
 }
 
-# Return EPD_SNOMED_YYYYMM resource names within the configured range, oldest first.
-list_month_resources <- function() {
-  result <- api_get("package_show",
-                    list(id = "english-prescribing-dataset-epd-with-snomed-code"))
+# Return {YYYYMM -> resource_name} (named vector) for monthly resources in a package.
+package_month_resources <- function(package_id, prefix) {
+  result <- api_get("package_show", list(id = package_id))
   names_vec <- result$resources$name
-  months <- names_vec[grepl("^EPD_SNOMED_[0-9]{6}$", names_vec)]
-  yyyymm <- sub("^EPD_SNOMED_", "", months)
+  res <- names_vec[grepl(paste0("^", prefix, "[0-9]{6}$"), names_vec)]
+  stats::setNames(res, sub(paste0("^", prefix), "", res))
+}
+
+# Resource names within the configured range, oldest first. The SNOMED-coded
+# dataset is preferred; the plain EPD dataset fills in months it does not cover
+# (before 2020-11). Where a month exists in both, SNOMED wins.
+list_month_resources <- function() {
+  by_month <- package_month_resources(EPD_PACKAGE, "EPD_")
+  snomed   <- package_month_resources(SNOMED_PACKAGE, "EPD_SNOMED_")
+  by_month[names(snomed)] <- snomed  # overlay SNOMED (preferred)
+  yyyymm <- names(by_month)
   keep <- yyyymm >= START_YEAR_MONTH
   if (nzchar(END_YEAR_MONTH)) keep <- keep & yyyymm <= END_YEAR_MONTH
-  sort(months[keep])
+  by_month <- by_month[keep]
+  unname(by_month[order(names(by_month))])
 }
 
 # Return the column ids for a resource.

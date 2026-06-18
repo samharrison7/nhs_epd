@@ -11,3 +11,4 @@ version = "0.1.0"
 [dependencies]
 python = ">=3.14.5,<3.15"
 polars = ">=1.41.2,<2"
+r-duckdb = ">=1.5.2,<2"
